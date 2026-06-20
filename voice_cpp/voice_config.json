@@ -1,0 +1,10 @@
+{
+    "vad_threshold": 200,
+    "silence_ms": 800,
+    "hotwords_file": "hotwords.txt",
+    "hotwords_score": 3.0,
+    "speaker_model": "models\\speaker.onnx",
+    "speaker_enroll": false,
+    "speaker_threshold": 0.35,
+    "hybrid_url": "http://127.0.0.1:8765/v1/recognize"
+}

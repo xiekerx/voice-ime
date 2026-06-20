@@ -1,0 +1,27 @@
+# ── Build artifacts ──
+*.obj
+*.exp
+*.lib
+*.pdb
+*.ilk
+*.idb
+
+# ── Build output (unversioned; versioned voice_ime_v*.dll is kept on purpose) ──
+voice_ime.dll
+
+# ── Runtime-generated hotwords temp file (derived from hotwords.txt) ──
+hotwords_runtime.txt
+
+# ── Runtime / debug logs (regenerated each run) ──
+voice_ime_debug.log
+voice_logs/
+
+# ── Enrolled voiceprint (per-user, do not ship) ──
+voiceprint.dat
+
+# ── Editor / OS junk ──
+.vs/
+.vscode/
+*.user
+Thumbs.db
+desktop.ini

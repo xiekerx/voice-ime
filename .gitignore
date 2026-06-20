@@ -1,0 +1,34 @@
+# Model files (download separately)
+models/
+voice_cpp/models/
+
+# Python dependencies
+site-packages/
+__pycache__/
+*.pyc
+*.pyo
+
+# Build artifacts
+*.obj
+*.exp
+*.lib
+voice_cpp/voice_ime_debug.log
+voice_cpp/voice_ime.dll
+
+# Logs and recordings
+voice_logs/
+voice_cpp/voice_logs/
+
+# Voiceprint (personal)
+*.dat
+*.pkl
+
+# System
+.workbuddy/
+.DS_Store
+Thumbs.db
+
+# Temp files
+*.tar.bz2
+*.zip
+*.tmp
