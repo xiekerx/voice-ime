@@ -15,6 +15,7 @@ struct SpeakerVerifier {
     float _threshold = 0.5f;
     bool _enrolled = false;
 
+    ~SpeakerVerifier();
     bool Init(const std::string& modelPath, float threshold,
               const std::string& voiceprintPath);
     bool IsEnrolled() const { return _enrolled; }

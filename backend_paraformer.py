@@ -1,4 +1,4 @@
-"""backend_paraformer.py - Paraformer-Large GPU (no punctuation)"""
+"""backend_paraformer.py - SeACo-Paraformer GPU with hotwords & punctuation"""
 import sys, os, json, wave, tempfile, time, re, threading
 DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(DIR, "site-packages"))
@@ -12,7 +12,32 @@ class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
 
 _model = None
 _punct = None
+_hotwords = ""
 _lock = threading.Lock()
+
+def load_hotwords():
+    """Read hotwords from hotwords.txt, skip comments and CORRECTIONS section."""
+    global _hotwords
+    hw_path = os.path.join(DIR, "hotwords.txt")
+    words = []
+    if not os.path.exists(hw_path):
+        print("[Hotwords] hotwords.txt not found, skip", flush=True)
+        return
+    in_corrections = False
+    with open(hw_path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#=CORRECTIONS"):
+                if line.startswith("#=CORRECTIONS"):
+                    in_corrections = True
+                continue
+            if in_corrections:
+                continue  # skip correction pairs, will be handled by LLM polish later
+            if line.startswith("#"):
+                continue
+            words.append(line)
+    _hotwords = " ".join(words)
+    print(f"[Hotwords] Loaded {len(words)} hotwords: {_hotwords[:120]}...", flush=True)
 
 def get_model():
     global _model
@@ -20,9 +45,9 @@ def get_model():
         with _lock:
             if _model is None:
                 from funasr import AutoModel
-                print("[Init] Loading Paraformer-Large...", flush=True)
+                print("[Init] Loading SeACo-Paraformer (paraformer-zh)...", flush=True)
                 _model = AutoModel(
-                    model="iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch",
+                    model="paraformer-zh",
                     device="cuda:0",
                     disable_pbar=True, disable_update=True,
                 )
@@ -61,7 +86,7 @@ class H(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"status":"ok","model":"Paraformer-Large"}')
+            self.wfile.write(b'{"status":"ok","model":"SeACo-Paraformer"}')
 
     def do_POST(self):
         if self.path != "/v1/recognize":
@@ -84,7 +109,11 @@ class H(BaseHTTPRequestHandler):
             wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000)
             wf.writeframes(pcm); wf.close(); tmp.close()
             t0 = time.time()
-            results = get_model().generate(input=tmp.name)
+            gen_kwargs = {"input": tmp.name}
+            global _hotwords
+            if _hotwords:
+                gen_kwargs["hotword"] = _hotwords
+            results = get_model().generate(**gen_kwargs)
             elapsed = (time.time()-t0)*1000
             text = ""
             if results and len(results) > 0:
@@ -114,10 +143,12 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--polish", action="store_true", default=False, help="Enable LLM polish after ASR (requires LLM backend on port 8766)")
     args = p.parse_args()
-    print(f"[Paraformer GPU] {args.host}:{args.port}", flush=True)
+    print(f"[SeACo-Paraformer GPU] {args.host}:{args.port} | polish={'on' if args.polish else 'off'}", flush=True)
+    load_hotwords()
     get_model()
     server = ThreadedHTTPServer((args.host, args.port), H)
-    print("[Paraformer GPU] Ready.", flush=True)
+    print("[SeACo-Paraformer GPU] Ready.", flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: print("\nShutting down", flush=True)

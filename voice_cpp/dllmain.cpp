@@ -50,6 +50,7 @@ BOOL APIENTRY DllMain(HINSTANCE hModule, DWORD reason, LPVOID) {
 
 class CVoiceIMEClassFactory : public IClassFactory {
 public:
+    CVoiceIMEClassFactory() { InterlockedIncrement(&g_cRefDll); }
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IClassFactory)) {
             *ppv = static_cast<IClassFactory*>(this);
@@ -62,7 +63,10 @@ public:
     STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_ref); }
     STDMETHODIMP_(ULONG) Release() override {
         LONG r = InterlockedDecrement(&m_ref);
-        if (r == 0) delete this;
+        if (r == 0) {
+            InterlockedDecrement(&g_cRefDll);
+            delete this;
+        }
         return r;
     }
     STDMETHODIMP CreateInstance(IUnknown* pUnkOuter, REFIID riid, void** ppv) override {
@@ -85,7 +89,9 @@ private:
 };
 
 STDAPI DllCanUnloadNow() {
-    Log("DLL", "DllCanUnloadNow: refs=%d", g_cRefDll);
+    bool active = g_workerActive.load();
+    Log("DLL", "DllCanUnloadNow: refs=%d worker=%d", g_cRefDll, active);
+    if (active) return S_FALSE;  // worker still running, cannot unload
     return g_cRefDll <= 0 ? S_OK : S_FALSE;
 }
 

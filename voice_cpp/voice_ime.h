@@ -6,6 +6,9 @@
 #include <string>
 #include <atomic>
 
+// Exported so dllmain.cpp can check before unloading DLL
+extern std::atomic<bool> g_workerActive;
+
 class CVoiceIME : public ITfTextInputProcessorEx,
                   public ITfThreadMgrEventSink {
 public:

@@ -21,6 +21,8 @@ Token
 token
 config
 千问
+git
+Git
 
 #=CORRECTIONS
 派程=Python

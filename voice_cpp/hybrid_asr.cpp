@@ -175,16 +175,48 @@ std::wstring HybridAsr::Recognize(
     if (resp.empty()) { Log("HYBRID", "empty response"); return L""; }
 
     // Parse JSON: {"text":"...","elapsed_ms":123}
+    // Find "text" key, then find the colon after it, then find the opening quote
     auto pos = resp.find("\"text\"");
     if (pos == std::string::npos) { Log("HYBRID", "no 'text' in response: %s", resp.c_str()); return L""; }
     
-    pos = resp.find('"', pos + 7); // skip "text":"
+    // Find the colon after "text"
+    auto colonPos = resp.find(':', pos + 6);
+    if (colonPos == std::string::npos) return L"";
+    
+    // Find the opening quote of the value (skip whitespace between colon and quote)
+    pos = resp.find('"', colonPos + 1);
     if (pos == std::string::npos) return L"";
     
-    auto end = resp.find('"', pos + 1);
-    if (end == std::string::npos) return L"";
+    // Find the closing quote, handling escaped quotes
+    auto end = pos + 1;
+    while (end < resp.size()) {
+        if (resp[end] == '\\' && end + 1 < resp.size()) {
+            end += 2;  // skip escaped char
+        } else if (resp[end] == '"') {
+            break;
+        } else {
+            end++;
+        }
+    }
+    if (end >= resp.size()) return L"";
     
-    std::string text = resp.substr(pos + 1, end - pos - 1);
+    // Unescape JSON string
+    std::string text;
+    for (size_t i = pos + 1; i < end; i++) {
+        if (resp[i] == '\\' && i + 1 < end) {
+            char next = resp[i + 1];
+            if (next == 'n') text += '\n';
+            else if (next == 't') text += '\t';
+            else if (next == 'r') text += '\r';
+            else if (next == '"') text += '"';
+            else if (next == '\\') text += '\\';
+            else if (next == '/') text += '/';
+            else text += next;
+            i++;
+        } else {
+            text += resp[i];
+        }
+    }
     Log("HYBRID", "result: \"%s\"", text.c_str());
     return Utf8ToWide(text);
 }

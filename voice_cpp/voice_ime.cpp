@@ -7,8 +7,6 @@
 #include "config.h"
 #include "log.h"
 #include "sv.h"
-#include <atlbase.h>
-#include <atlcomcli.h>
 #include <thread>
 #include <mutex>
 #include <memory>
@@ -26,7 +24,7 @@
 static std::unique_ptr<AudioCapture> g_audio;
 static std::unique_ptr<AsrEngine>     g_asr;
 static std::unique_ptr<std::thread>   g_workerThread;
-static std::atomic<bool>              g_workerActive{false};
+std::atomic<bool>              g_workerActive{false};  // extern, used by dllmain
 static int g_vadThreshold = 200;
 static int g_silenceMs = 1500;
 static std::unique_ptr<SpeakerVerifier> g_verifier;
@@ -46,14 +44,19 @@ static void SendText(const std::wstring& text) {
     }
     DWORD tid = GetWindowThreadProcessId(hWnd, nullptr);
     DWORD myTid = GetCurrentThreadId();
-    AttachThreadInput(myTid, tid, TRUE);
+    bool attached = false;
+    if (tid != myTid) {
+        attached = (AttachThreadInput(myTid, tid, TRUE) != 0);
+    }
     HWND hFocus = GetFocus();
     if (!hFocus) hFocus = hWnd;
     int posted = 0;
     for (wchar_t ch : text) {
         if (PostMessageW(hFocus, WM_CHAR, (WPARAM)ch, 0)) posted++;
     }
-    AttachThreadInput(myTid, tid, FALSE);
+    if (attached) {
+        AttachThreadInput(myTid, tid, FALSE);
+    }
     Log("SEND", "SendText: %d/%zu chars to hWnd=0x%X", posted, text.size(), hFocus);
 }
 
@@ -156,7 +159,10 @@ static void VoiceWorker() {
     ULONGLONG lastVoice = 0;
 
     while (g_workerActive) {
-        auto chunk = g_audio->Read(16000 * 2);
+        // Guard against g_audio being reset by StopWorker on another thread
+        AudioCapture* audioPtr = g_audio.get();
+        if (!audioPtr) { Sleep(50); continue; }
+        auto chunk = audioPtr->Read(16000 * 2);
         if (chunk.empty()) { Sleep(50); continue; }
 
         float rms = 0;
@@ -258,6 +264,7 @@ static void VoiceWorker() {
 // ── Start / Stop Global Worker ──
 
 static void StartWorker() {
+    std::lock_guard<std::mutex> lock(g_startMutex);
     // Prevent duplicate workers within same DLL instance
     if (g_workerActive.exchange(true)) {
         Log("WORKER", "StartWorker: already running");
@@ -310,10 +317,12 @@ static void StartWorker() {
     // Init speaker verifier if model is configured
     if (!cfg.speaker_model.empty()) {
         // Resolve model path relative to DLL directory
-        std::string spkPath(cfgPath.begin(), cfgPath.begin() + cfgPath.rfind('\\') + 1);
-        spkPath += cfg.speaker_model;
+        size_t slashPos = cfgPath.rfind('\\');
+        std::string baseDir = (slashPos != std::string::npos) ? cfgPath.substr(0, slashPos + 1) : "";
+        std::string spkPath = baseDir + cfg.speaker_model;
+        std::string vpPath = (slashPos != std::string::npos) ? cfgPath.substr(0, slashPos) + "\\voiceprint.dat" : "voiceprint.dat";
         g_verifier = std::make_unique<SpeakerVerifier>();
-        if (!g_verifier->Init(spkPath, cfg.speaker_threshold, cfgPath.substr(0, cfgPath.rfind('\\')) + "\\voiceprint.dat")) {
+        if (!g_verifier->Init(spkPath, cfg.speaker_threshold, vpPath)) {
             Log("WORKER", "StartWorker: speaker verifier init FAILED, disabling");
             g_verifier.reset();
         }
@@ -323,6 +332,7 @@ static void StartWorker() {
     if (!g_audio) g_audio = std::make_unique<AudioCapture>();
     if (!g_audio->Start()) {
         Log("WORKER", "StartWorker: audio start FAILED");
+        g_audio.reset();
         g_workerActive = false;
         return;
     }
@@ -331,6 +341,7 @@ static void StartWorker() {
 }
 
 static void StopWorker() {
+    std::lock_guard<std::mutex> lock(g_startMutex);
     Log("WORKER", "StopWorker: stopping...");
     g_workerActive = false;
     if (g_workerThread && g_workerThread->joinable()) {
@@ -339,6 +350,13 @@ static void StopWorker() {
     }
     if (g_audio) {
         g_audio->Stop();
+        g_audio.reset();  // release so next StartWorker creates fresh
+    }
+    if (g_asr) {
+        g_asr.reset();
+    }
+    if (g_verifier) {
+        g_verifier.reset();
     }
     if (g_workerMutex) {
         ReleaseMutex(g_workerMutex);
@@ -348,10 +366,13 @@ static void StopWorker() {
     Log("WORKER", "StopWorker: stopped");
 }
 
+// ── Global lock count (used by dllmain) ──
+extern LONG g_cRefDll;
+
 // ── CVoiceIME Implementation ──
 
-CVoiceIME::CVoiceIME()  { Log("IME", "ctor"); }
-CVoiceIME::~CVoiceIME() { Log("IME", "dtor"); StopWorker(); }
+CVoiceIME::CVoiceIME()  { InterlockedIncrement(&g_cRefDll); Log("IME", "ctor"); }
+CVoiceIME::~CVoiceIME() { Log("IME", "dtor"); StopWorker(); InterlockedDecrement(&g_cRefDll); }
 
 STDMETHODIMP CVoiceIME::QueryInterface(REFIID riid, void** ppv) {
     if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfTextInputProcessor) ||
@@ -382,10 +403,11 @@ STDMETHODIMP CVoiceIME::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClient
     m_tfClientId = tfClientId;
 
     // Register event sink for OnSetFocus
-    CComPtr<ITfSource> pSource;
+    ITfSource* pSource = nullptr;
     if (SUCCEEDED(m_pThreadMgr->QueryInterface(IID_ITfSource, (void**)&pSource))) {
         pSource->AdviseSink(IID_ITfThreadMgrEventSink,
             static_cast<ITfThreadMgrEventSink*>(this), &m_dwCookie);
+        pSource->Release();
     }
 
     StartWorker();
@@ -396,9 +418,10 @@ STDMETHODIMP CVoiceIME::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClient
 STDMETHODIMP CVoiceIME::Deactivate() {
     Log("IME", "Deactivate");
     if (m_pThreadMgr) {
-        CComPtr<ITfSource> pSource;
+        ITfSource* pSource = nullptr;
         if (SUCCEEDED(m_pThreadMgr->QueryInterface(IID_ITfSource, (void**)&pSource))) {
             pSource->UnadviseSink(m_dwCookie);
+            pSource->Release();
         }
         m_pThreadMgr->Release();
         m_pThreadMgr = nullptr;

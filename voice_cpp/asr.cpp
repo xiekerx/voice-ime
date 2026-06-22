@@ -22,6 +22,7 @@ static std::string GetDllPath() {
     if (pos != std::wstring::npos) ws = ws.substr(0, pos);
     ws += L"\\";
     int len = WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return ".\\";
     std::string result(len - 1, '\0');
     WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), -1, &result[0], len, nullptr, nullptr);
     return result;
@@ -35,23 +36,6 @@ bool AsrEngine::Init() {
     std::string configPath = GetDllPath() + "voice_config.json";
     cfg.Load(configPath);
     _hybrid_url = cfg.hybrid_url;
-
-    _hotwords_text.clear();
-    if (!cfg.hotwords_file.empty()) {
-        std::string hwPath = GetDllPath() + cfg.hotwords_file;
-        FILE* hf = fopen(hwPath.c_str(), "r");
-        if (hf) {
-            char line[256];
-            while (fgets(line, sizeof(line), hf)) {
-                char* nl = strchr(line, '\n'); if (nl) *nl = 0;
-                if (line[0] && line[0] != '#') {
-                    if (!_hotwords_text.empty()) _hotwords_text += " ";
-                    _hotwords_text += line;
-                }
-            }
-            fclose(hf);
-        }
-    }
 
     if (_hybrid_url.empty()) {
         Log("ASR", "No backend configured (hybrid_url empty). IME will not produce text.");
@@ -68,7 +52,7 @@ std::wstring AsrEngine::Recognize(const std::vector<int16_t>& audio) {
         return L"";  // No backend, no output
     }
 
-    auto text = HybridAsr::Recognize(_hybrid_url, audio, 16000, _hotwords_text);
+    auto text = HybridAsr::Recognize(_hybrid_url, audio, 16000, "");
     if (!text.empty()) return text;
 
     Log("ASR", "Backend failed, showing error message");

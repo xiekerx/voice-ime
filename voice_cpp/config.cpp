@@ -52,7 +52,11 @@ bool VoiceConfig::Load(const std::string& path) {
         else if (key == "hotwords_file") hotwords_file = StripQuotes(colon + 1);
         else if (key == "hotwords_score") hotwords_score = ParseFloat(colon + 1);
         else if (key == "speaker_model") speaker_model = StripQuotes(colon + 1);
-        else if (key == "speaker_enroll") speaker_enroll = (ParseInt(colon + 1) != 0) || (strstr(colon + 1, "true") != nullptr);
+        else if (key == "speaker_enroll") {
+            std::string val = StripQuotes(colon + 1);
+            // Case-insensitive compare, avoid strstr matching "true" inside "false"
+            speaker_enroll = (val == "true" || val == "1" || ParseInt(colon + 1) != 0);
+        }
         else if (key == "speaker_threshold") speaker_threshold = ParseFloat(colon + 1);
         else if (key == "hybrid_url") hybrid_url = StripQuotes(colon + 1);
     }

@@ -7,6 +7,18 @@
 #include <vector>
 #include <cmath>
 
+// Destructor: release sherpa-onnx objects
+SpeakerVerifier::~SpeakerVerifier() {
+    if (_extractor) {
+        SherpaOnnxDestroySpeakerEmbeddingExtractor(_extractor);
+        _extractor = nullptr;
+    }
+    if (_manager) {
+        SherpaOnnxDestroySpeakerEmbeddingManager(_manager);
+        _manager = nullptr;
+    }
+}
+
 // Simple float array persistence (since we don't have numpy)
 static bool SaveVector(const std::string& path, const float* data, int32_t dim) {
     FILE* f = fopen(path.c_str(), "wb");
@@ -22,7 +34,13 @@ static float* LoadVector(const std::string& path, int32_t* outDim) {
     if (!f) return nullptr;
     int32_t dim;
     if (fread(&dim, sizeof(dim), 1, f) != 1) { fclose(f); return nullptr; }
+    if (dim <= 0 || dim > 10000) {  // sanity check
+        Log("SV", "LoadVector: invalid dim=%d, refusing", dim);
+        fclose(f);
+        return nullptr;
+    }
     float* data = (float*)malloc(dim * sizeof(float));
+    if (!data) { fclose(f); return nullptr; }
     if (fread(data, sizeof(float), dim, f) != (size_t)dim) {
         free(data); fclose(f); return nullptr;
     }
@@ -53,6 +71,8 @@ bool SpeakerVerifier::Init(const std::string& modelPath, float threshold,
     _manager = SherpaOnnxCreateSpeakerEmbeddingManager(dim);
     if (!_manager) {
         Log("SV", "Init: create manager FAILED");
+        SherpaOnnxDestroySpeakerEmbeddingExtractor(_extractor);
+        _extractor = nullptr;
         return false;
     }
 
@@ -72,6 +92,7 @@ bool SpeakerVerifier::Init(const std::string& modelPath, float threshold,
 }
 
 // Compute embedding for audio chunk
+// Caller MUST call SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding on the returned pointer.
 static const float* ComputeEmbedding(const SherpaOnnxSpeakerEmbeddingExtractor* ex,
                                       const std::vector<int16_t>& audio) {
     // Convert to float32
@@ -86,13 +107,20 @@ static const float* ComputeEmbedding(const SherpaOnnxSpeakerEmbeddingExtractor* 
     SherpaOnnxOnlineStreamAcceptWaveform(stream, 16000, samples.data(), (int32_t)samples.size());
     SherpaOnnxOnlineStreamInputFinished(stream);
 
+    const float* emb = nullptr;
     if (!SherpaOnnxSpeakerEmbeddingExtractorIsReady(ex, stream)) {
-        SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(
-            SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(ex, stream));
+        // Not ready — compute and immediately destroy to avoid leak
+        emb = SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(ex, stream);
+        if (emb) {
+            SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(emb);
+        }
+        SherpaOnnxDestroyOnlineStream(stream);
         return nullptr;
     }
 
-    return SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(ex, stream);
+    emb = SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(ex, stream);
+    SherpaOnnxDestroyOnlineStream(stream);  // stream can be destroyed after ComputeEmbedding
+    return emb;
 }
 
 bool SpeakerVerifier::Enroll(const std::vector<int16_t>& audio) {
@@ -106,6 +134,7 @@ bool SpeakerVerifier::Enroll(const std::vector<int16_t>& audio) {
     int32_t dim = SherpaOnnxSpeakerEmbeddingExtractorDim(_extractor);
     SaveVector(_voiceprintPath, emb, dim);
     SherpaOnnxSpeakerEmbeddingManagerAdd(_manager, "me", emb);
+    SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(emb);  // free embedding
     _enrolled = true;
     Log("SV", "Enroll: OK, voiceprint saved");
     return true;
@@ -123,6 +152,7 @@ bool SpeakerVerifier::Verify(const std::vector<int16_t>& audio) {
 
     int32_t result = SherpaOnnxSpeakerEmbeddingManagerVerify(
         _manager, "me", emb, _threshold);
+    SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(emb);  // free embedding
     Log("SV", "Verify: %s (threshold=%.2f)", result ? "MATCH" : "REJECT", _threshold);
     return result != 0;
 }

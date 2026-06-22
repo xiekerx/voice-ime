@@ -53,7 +53,9 @@ void Log(const char* module, const char* fmt, ...) {
 }
 
 void LogW(const char* module, const char* fmt, ...) {
-    DWORD err = GetLastError();
+    if (!g_initialized) return;
+
+    DWORD err = GetLastError();  // capture before any other API call
     va_list args;
     va_start(args, fmt);
 
@@ -65,7 +67,6 @@ void LogW(const char* module, const char* fmt, ...) {
     char full[2300];
     snprintf(full, sizeof(full), "%s (err=%lu)", msg, err);
 
-    if (!g_initialized) return;
     SYSTEMTIME st;
     GetLocalTime(&st);
 
