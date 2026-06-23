@@ -80,7 +80,7 @@ static void SendJson(SOCKET s, int code, const char* json) {
 }
 
 static void HandleClient(SOCKET s) {
-    char buf[65536];
+    char buf[262144];  // 256K — enough for ~8s of 16kHz PCM
     int n = recv(s, buf, sizeof(buf) - 1, 0);
     if (n <= 0) { closesocket(s); return; }
     buf[n] = 0;
@@ -102,8 +102,16 @@ static void HandleClient(SOCKET s) {
     char* ct = strstr(buf, "Content-Type: ");
     if (!ct) { SendJson(s, 400, "{\"error\":\"no content-type\"}"); closesocket(s); return; }
     ct += 14;
-    char* nl = strchr(ct, '\n'); if (nl) *nl = 0;
-    char* bd = strstr(ct, "boundary=");
+    // Find end of Content-Type line WITHOUT modifying the buffer
+    // (modifying it breaks \r\n\r\n search below)
+    char* line_end = strstr(ct, "\r\n");
+    if (!line_end) line_end = strchr(ct, '\n');
+    char ct_buf[512];
+    int ct_len = line_end ? (int)(line_end - ct) : (int)strlen(ct);
+    if (ct_len >= (int)sizeof(ct_buf)) ct_len = sizeof(ct_buf) - 1;
+    memcpy(ct_buf, ct, ct_len);
+    ct_buf[ct_len] = 0;
+    char* bd = strstr(ct_buf, "boundary=");
     if (!bd) { SendJson(s, 400, "{\"error\":\"no boundary\"}"); closesocket(s); return; }
     bd += 9;
     if (*bd == '"') { bd++; char* q = strchr(bd, '"'); if (q) *q = 0; }

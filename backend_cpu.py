@@ -162,19 +162,33 @@ class ASRHandler(BaseHTTPRequestHandler):
                 os.unlink(tmp.name)
 
     def _parse(self, body, boundary):
+        """RFC 2046 multipart parser. Safe for binary audio data."""
         parts = {}
-        for s in body.split(b"--" + boundary):
-            if not s: continue
-            s = s.replace(b"\r\n--", b"")
-            if s.startswith(b"\r\n"): s = s[2:]
-            if not s: continue
-            pos = s.find(b"\r\n\r\n")
-            if pos < 0: continue
-            hdr = s[:pos].decode("utf-8","ignore")
-            data = s[pos+4:]
-            if data.endswith(b"\r\n"): data = data[:-2]
+        marker = b"--" + boundary
+        
+        chunks = body.split(marker)
+        
+        for chunk in chunks[1:]:
+            if chunk.startswith(b"--"):
+                break
+            
+            if chunk.startswith(b"\r\n"):
+                chunk = chunk[2:]
+            
+            pos = chunk.find(b"\r\n\r\n")
+            if pos < 0:
+                continue
+            
+            hdr = chunk[:pos].decode("utf-8", "ignore")
+            data = chunk[pos + 4:]
+            
+            if data.endswith(b"\r\n"):
+                data = data[:-2]
+            
             m = re.search(r'name="([^"]+)"', hdr)
-            if m: parts[m.group(1)] = data
+            if m:
+                parts[m.group(1)] = data
+        
         return parts
 
 
